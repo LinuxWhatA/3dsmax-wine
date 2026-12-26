@@ -70,12 +70,29 @@ scripts/install-launcher.sh          # one "3ds Max 2027" launcher with icon and
 
 Then start **3ds Max 2027** from the app grid, or run `scripts/run-3dsmax.sh [file.max]`. On first launch Identity Manager opens the Autodesk sign-in page in your browser. After you log in, the browser offers to open an `adskidmgr://` link; allow it. Logs are written to `logs/`.
 
+## Nix flake
+
+The flake builds the same patched Wine 12.0-rc1 package used for 3ds Max 2026 on NixOS, together with a DXVK 3.x build patched for the wireframe stream-output regression. It applies `patches/wine-11.0/*.patch` (skipping five patches already upstream or requiring 11.0 context), then the Wine 12.0 fixes in `patches/wine-12.0/`, and `patches/dxvk/dxvk-xfb-entries.patch` to DXVK.
+
+```sh
+nix build .                       # wine-3dsmax (also .#wine-3dsmax)
+nix build .#dxvk-wine-3dsmax      # patched DXVK alone
+nix flake check                   # Python tooling unit tests
+nix shell .#wine-3dsmax.patchedWine  # wine / winepath with original names
+```
+
+`nix/package.nix` and `nix/dxvk.nix` hold the package expressions; `nix/` also carries the Nix-specific wrapper and helper scripts installed alongside this repo's `scripts/`.
+
 ## Layout
 
 ```
+flake.nix / flake.lock           Nix flake for the patched Wine 12.0 package
+nix/                             Nix package expressions, wrapper and helper scripts
 docs/JOURNAL.md                 hill-climb log
-patches/wine-11.0/              wine patch series (git format-patch)
+patches/wine-11.0/              wine patch series (git format-patch, for wine-11.0)
+patches/wine-12.0/              wine-12.0 patches layered on top of the above
 patches/staging-dcomp/          the original wine-staging dcomp series, for reference
+patches/dxvk/                   DXVK stream-output patch for 3ds Max wireframe view
 scripts/                        setup, build, deploy, launch (see above)
 tools/sigcheck.c                WinVerifyTrust signature checker
 tools/winlist.c                 window tree with X11 ids, plus click/show/hide/redraw/class (debugging aid)
