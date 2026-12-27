@@ -129,7 +129,7 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "wine-3dsmax";
-  version = "0-unstable-2026-10-14";
+  version = wineVersion;
 
   src = ./..;
 

@@ -77,59 +77,35 @@ The flake builds the same patched Wine 12.0-rc1 package used for 3ds Max 2026 on
 ```sh
 nix build .                       # wine-3dsmax (also .#wine-3dsmax)
 nix build .#dxvk-wine-3dsmax      # patched DXVK alone
-nix build .#wine-3dsmax-portable  # self-contained .tar.gz for machines without Nix
+nix build .#wine-3dsmax-closure   # /nix/store closure .tar.gz
 nix flake check                   # Python tooling unit tests
 nix shell .#wine-3dsmax.patchedWine  # wine / winepath with original names
 ```
 
-`nix/package.nix` and `nix/dxvk.nix` hold the package expressions; `nix/` also carries the Nix-specific wrapper and helper scripts installed alongside this repo's `scripts/`. `wine-3dsmax-portable` uses [nix-tarball-bundler](https://codeberg.org/mariebnl/nix-tarball-bundler) to package the full closure and a static launcher plus `nix-user-chroot` into a relocatable `.tar.gz`.
+`nix/package.nix` and `nix/dxvk.nix` hold the package expressions; `nix/` also carries the Nix-specific wrapper and helper scripts installed alongside this repo's `scripts/`. `wine-3dsmax-closure` packages only the complete `/nix/store` closure into a `.tar.gz`; it contains no launcher or `nix-user-chroot`.
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` runs on `v*` tags only: it builds the portable `wine-3dsmax` tarball and runs `nix flake check` on `ubuntu-latest` (caching builds via Magic Nix Cache), then publishes `wine-3dsmax-<tag>-x86_64-linux.tar.gz` plus a `.sha256` checksum as a GitHub Release.
+`.github/workflows/build.yml` runs on `v*` tags only: it builds the `wine-3dsmax-closure` tarball on `ubuntu-latest` (caching builds via Magic Nix Cache), then publishes `wine-3dsmax-<tag>-x86_64-linux.tar.gz` plus a `.sha256` checksum as a GitHub Release.
 
-To use a Release tarball (no Nix installation needed):
+To use a Release tarball (no Nix installation needed, but root is required to write `/nix/store`):
 
 ```sh
 sha256sum -c wine-3dsmax-<tag>-x86_64-linux.tar.gz.sha256
-mkdir wine-3dsmax
-tar -xzf wine-3dsmax-<tag>-x86_64-linux.tar.gz -C wine-3dsmax
-./wine-3dsmax/wine-3dsmax
+sudo tar --skip-old-files -xzf wine-3dsmax-<tag>-x86_64-linux.tar.gz -C /
+ls /nix/store/*-wine-3dsmax-*/bin/wine-3dsmax
 ```
 
-The archive carries its own Nix store closure, a static launcher and `nix-user-chroot`; the
-launcher mounts that store on `/nix` inside an unprivileged user namespace and does not touch the
-host's `/nix/store`. Unprivileged user namespaces with bind mounts must be allowed; `unshare --user
---pid echo YES` alone does not prove this. Check with:
+The archive contains only the `/nix/store` closure. It does not need `nix-user-chroot`, user
+namespaces, or AppArmor changes; run the entry point listed by `ls`, for example:
 
 ```sh
-unshare --user --map-root-user --mount sh -c 'd=$(mktemp -d); mount --bind "$d" "$d" && umount "$d"'
-```
-
-This works by default on NixOS. Ubuntu 24.04 and later may restrict it with AppArmor; either
-provide an AppArmor profile that allows user namespaces, or relax the restriction:
-
-```sh
-sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-```
-
-The bundle exposes only the main `wine-3dsmax` entry point.
-
-If the host root has top-level symlinks into a host `/nix/store` path that is not in the bundle
-(some containers have `/init`), `nix-user-chroot` aborts while mirroring `/`. Exclude such paths
-before launching:
-
-```sh
-cd wine-3dsmax
-mkdir -p nix/etc/nix-user-chroot
-printf '[excludes]\npaths = [ "/init" ]\n' > nix/etc/nix-user-chroot/path-config.toml
-./wine-3dsmax
+/nix/store/*-wine-3dsmax-*/bin/wine-3dsmax --help
 ```
 
 The tarball contains only the patched Wine + scripts, not 3ds Max or Autodesk licensing. On non-NixOS
-hosts, GPU drivers (OpenGL/Vulkan) are taken from the host; if the bundled Vulkan loader cannot find
-them, link the host driver libraries into `nix/var/nix/opengl-driver/lib` inside the extracted directory
-(`nix-user-chroot` binds that to `/run/opengl-driver/lib` inside the namespace).
+hosts, GPU drivers (OpenGL/Vulkan) are still taken from the host; ensure the bundled Vulkan/OpenGL
+loader can find the host drivers/ICDs (for example via `VK_ICD_FILENAMES` or `/run/opengl-driver`).
 
 ## Layout
 

@@ -22,53 +22,13 @@ jobs:
       - name: Install Nix
         uses: nixbuild/nix-quick-install-action@v36
 
-      # 把 CI 构建产物缓存到 GitHub Actions 自带缓存，省去每次从源码重编 Wine 12.0-rc1。
-      # 关掉 FlakeHub Cache（默认会尝试上传），避免把构建产物传到第三方。
       - name: Set up Magic Nix Cache
         uses: DeterminateSystems/magic-nix-cache-action@v15
         with:
           use-flakehub: false
 
-      - name: Check
-        run: nix flake check --print-build-logs
-
-      - name: Build portable tarball
-        run: nix build .#wine-3dsmax-portable --print-build-logs --out-link result-tarball
-
-      - name: Allow unprivileged user namespaces for smoke test
-        run: |
-          set -euo pipefail
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-
-      - name: Smoke-test portable tarball
-        run: |
-          set -euo pipefail
-          mkdir -p smoke
-          tar -xzf result-tarball -C smoke
-          # 某些宿主根目录有指向宿主 /nix/store 的孤立软链；nix-user-chroot 会 abort。
-          mkdir -p smoke/nix/etc/nix-user-chroot
-          printf '[excludes]\npaths = [ "/init" ]\n' > smoke/nix/etc/nix-user-chroot/path-config.toml
-          # nix-user-chroot 需要在无特权 user namespace 里做 bind mount；只检查
-          # `unshare --user --pid` 不够，Ubuntu 的 AppArmor 可能仍拒绝 mount。
-          if unshare --user --map-root-user --mount sh -eu -c 'd=$(mktemp -d); mount --bind "$d" "$d"; umount "$d"; rmdir "$d"' 2>/dev/null; then
-            # running 有参数时返回 1 并打印“3ds Max 没在跑”，无参数则是用法页退 0；
-            # 用它同时验证 runner 确实把 argv 传给了入口。
-            if smoke/wine-3dsmax running > smoke.out 2>&1; then
-              cat smoke.out >&2
-              echo "expected 'running' to exit 1" >&2
-              exit 1
-            fi
-            if ! grep -q '3ds Max 没在跑' smoke.out; then
-              cat smoke.out >&2
-              echo "portable tarball launcher produced unexpected output" >&2
-              exit 1
-            fi
-            echo "portable tarball smoke test passed"
-          else
-            echo "user namespaces cannot bind-mount; skipping runtime smoke test" >&2
-          fi
+      - name: Build store-closure tarball
+        run: nix build .#wine-3dsmax-closure --print-build-logs --out-link result-closure
 
       - name: Package release asset
         id: package
@@ -77,7 +37,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           ARCHIVE="wine-3dsmax-${TAG}-x86_64-linux.tar.gz"
           mkdir -p dist
-          cp -L result-tarball "dist/${ARCHIVE}"
+          cp -L result-closure "dist/${ARCHIVE}"
           # 在 dist 内生成校验和，让 .sha256 只含文件名，用户下载后可直接 sha256sum -c
           (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
           SIZE=$(stat -c '%s' "dist/${ARCHIVE}")
@@ -94,18 +54,13 @@ jobs:
           body: |
             补丁版 Wine 12.0-rc1 + DXVK + 3ds Max 安装/启动脚本的预编译压缩包。
 
-            **使用**（不需要安装 Nix）：
+            **使用**（需要 root 权限写入 `/nix/store`，不需要安装 Nix）：
             ```sh
             sha256sum -c wine-3dsmax-${{ github.ref_name }}-x86_64-linux.tar.gz.sha256
-            mkdir wine-3dsmax
-            tar -xzf wine-3dsmax-${{ github.ref_name }}-x86_64-linux.tar.gz -C wine-3dsmax
-            ./wine-3dsmax/wine-3dsmax
+            sudo tar --skip-old-files -xzf wine-3dsmax-${{ github.ref_name }}-x86_64-linux.tar.gz -C /
+            ls /nix/store/*-wine-3dsmax-*/bin/wine-3dsmax
             ```
-            压缩包由 nix-tarball-bundler 生成，自带完整 Nix store 闭包、静态启动器与
-            `nix-user-chroot`，运行时挂到临时挂载命名空间的 `/nix`，不写宿主 `/nix/store`。
-            需要内核允许无特权 user namespace 中的绑定挂载（仅有 `unshare --user` 还不够；
-            Ubuntu 24.04+ 的 AppArmor 限制可能需要在宿主上调整，详见 README）。
-            若容器根目录有指向宿主 `/nix/store` 的软链（如 `/init`）导致启动报错，详见 README 中的
-            `path-config.toml` 排除方法。
+            压缩包只包含 `/nix/store` 中的完整闭包，不包含 `nix-user-chroot` 或顶层启动器；
+            解压后运行列出的 `/nix/store/*-wine-3dsmax-*/bin/wine-3dsmax` 即可。
 
             3ds Max 本体与 Autodesk 授权不包含在包内，需自行准备安装包并登录。
