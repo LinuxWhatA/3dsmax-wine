@@ -1,0 +1,81 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: nixbuild/nix-quick-install-action@v36
+
+      # 把 CI 构建产物缓存到 GitHub Actions 自带缓存，省去每次从源码重编 Wine 12.0-rc1。
+      # 关掉 FlakeHub Cache（默认会尝试上传），避免把构建产物传到第三方。
+      - name: Set up Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-flakehub: false
+
+      - name: Check
+        run: nix flake check --print-build-logs
+
+      - name: Build wine-3dsmax
+        run: nix build .#wine-3dsmax --print-build-logs --out-link result
+
+      # 只在打 v* tag 时打包 result 的完整闭包：所有 store 路径都是绝对路径且互相引用，
+      # 单独 tar result 会因为缺依赖而无法运行，必须带上 nix-store -qR 的闭包。
+      - name: Package closure tarball
+        id: package
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          ARCHIVE="wine-3dsmax-${TAG}-x86_64-linux.tar.gz"
+          mkdir -p dist
+          nix-store -q --requisites result > dist/closure.txt
+          sed 's|^/||' dist/closure.txt > dist/closure-rel.txt
+          # -T 用绝对路径，避免 -C / 改变目录后找不到列表文件
+          tar -C / -czf "dist/${ARCHIVE}" -T "$PWD/dist/closure-rel.txt"
+          # 在 dist 内生成校验和，让 .sha256 只含文件名，用户下载后可直接 sha256sum -c
+          (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          SIZE=$(stat -c '%s' "dist/${ARCHIVE}")
+          echo "archive=dist/${ARCHIVE}" >> "$GITHUB_OUTPUT"
+          echo "checksum=dist/${ARCHIVE}.sha256" >> "$GITHUB_OUTPUT"
+          echo "Packed ${ARCHIVE} ($((SIZE / 1024 / 1024)) MiB, $(wc -l < dist/closure.txt) store paths)"
+
+      - name: Publish Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
+          body: |
+            补丁版 Wine 12.0-rc1 + DXVK + 3ds Max 安装/启动脚本的 Nix 闭包压缩包。
+
+            **安装**（需已安装 Nix，且能写 `/nix/store`）：
+            ```sh
+            sha256sum -c wine-3dsmax-*-x86_64-linux.tar.gz.sha256
+            sudo tar -xzf wine-3dsmax-*-x86_64-linux.tar.gz -C /
+            ```
+            压缩包包含 result 的全部依赖闭包，解压后入口为
+            `/nix/store/*-wine-3dsmax-*/bin/wine-3dsmax`。直接用该路径运行即可；
+            若需让 Nix 跟踪这些路径，可配合本仓库 flake 用 `nix build .#wine-3dsmax` 命中同一套 store 路径。
+
+            3ds Max 本体与 Autodesk 授权不包含在包内，需自行准备安装包并登录。

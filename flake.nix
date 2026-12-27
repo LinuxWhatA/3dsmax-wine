@@ -1,7 +1,7 @@
 {
   description = "Autodesk 3ds Max 2026 on Linux: patched Wine 12.0 / 11.0 patches, DXVK patches and setup scripts";
 
-  inputs.nixpkgs.url = "git+https://git.nju.edu.cn/nix-mirror/nixpkgs.git?ref=nixpkgs-unstable&shallow=1";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
     { self, nixpkgs }:

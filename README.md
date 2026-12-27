@@ -83,6 +83,22 @@ nix shell .#wine-3dsmax.patchedWine  # wine / winepath with original names
 
 `nix/package.nix` and `nix/dxvk.nix` hold the package expressions; `nix/` also carries the Nix-specific wrapper and helper scripts installed alongside this repo's `scripts/`.
 
+## GitHub Actions
+
+`.github/workflows/build.yml` builds `wine-3dsmax` and runs `nix flake check` on `ubuntu-latest` for pushes to `main`, pull requests, manual dispatch, and `v*` tags, caching builds via Magic Nix Cache.
+
+- Pushes / PRs / manual dispatch: build and check only.
+- `v*` tags: also packs the full `result` closure (all store paths it depends on) into `wine-3dsmax-<tag>-x86_64-linux.tar.gz` plus a `.sha256` checksum and publishes a GitHub Release.
+
+To install a Release tarball (needs Nix and a writable `/nix/store`):
+
+```sh
+sha256sum -c wine-3dsmax-*-x86_64-linux.tar.gz.sha256
+sudo tar -xzf wine-3dsmax-*-x86_64-linux.tar.gz -C /
+```
+
+The entry point is `/nix/store/*-wine-3dsmax-*/bin/wine-3dsmax`. The tarball contains only the patched Wine + scripts, not 3ds Max or Autodesk licensing.
+
 ## Layout
 
 ```
@@ -94,6 +110,7 @@ patches/wine-12.0/              wine-12.0 patches layered on top of the above
 patches/staging-dcomp/          the original wine-staging dcomp series, for reference
 patches/dxvk/                   DXVK stream-output patch for 3ds Max wireframe view
 scripts/                        setup, build, deploy, launch (see above)
+.github/workflows/build.yml     CI build + Release tarball
 tools/sigcheck.c                WinVerifyTrust signature checker
 tools/winlist.c                 window tree with X11 ids, plus click/show/hide/redraw/class (debugging aid)
 tools/muitest.c                 LoadString test for MUI fallback
