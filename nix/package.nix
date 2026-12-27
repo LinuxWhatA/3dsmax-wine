@@ -239,10 +239,12 @@ stdenvNoCC.mkDerivation {
     install -m755 ${./set-privacy-consent.sh} $out/share/wine-3dsmax/scripts/set-privacy-consent.sh
     # 被 source 的库（不执行）：按名字找 3dsmax.exe，cleanup/running 与 set-ui-language 共用。
     install -m644 ${./procscan.sh} $out/share/wine-3dsmax/scripts/procscan.sh
-    # shebang 留给 env：包装入口已把 python3 放进 PATH，不必把 python3 钉进闭包
+    # 这三个脚本直接执行，shebang 钉到包内 python3：便携包所在命名空间的 /usr/bin/env
+    # 可能指向宿主 /nix/store 里不在闭包内的 coreutils，不能依赖它。
     install -m755 ${./patch-qtwebengine.py} $out/share/wine-3dsmax/scripts/patch-qtwebengine.py
     install -m755 ${./ms-encoding.py} $out/share/wine-3dsmax/scripts/ms-encoding.py
     install -m755 ${./mse2ms.py} $out/share/wine-3dsmax/scripts/mse2ms.py
+    patchShebangs $out/share/wine-3dsmax/scripts/{patch-qtwebengine,ms-encoding,mse2ms}.py
     patchShebangs $out/share/wine-3dsmax/scripts/{setup-runtimes,set-ui-language,set-dpi,set-privacy-consent,setup-webview2}.sh
 
     install -m755 ${./wine-3dsmax.sh} $out/bin/wine-3dsmax

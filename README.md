@@ -77,24 +77,47 @@ The flake builds the same patched Wine 12.0-rc1 package used for 3ds Max 2026 on
 ```sh
 nix build .                       # wine-3dsmax (also .#wine-3dsmax)
 nix build .#dxvk-wine-3dsmax      # patched DXVK alone
+nix build .#wine-3dsmax-portable  # self-contained .tar.gz for machines without Nix
 nix flake check                   # Python tooling unit tests
 nix shell .#wine-3dsmax.patchedWine  # wine / winepath with original names
 ```
 
-`nix/package.nix` and `nix/dxvk.nix` hold the package expressions; `nix/` also carries the Nix-specific wrapper and helper scripts installed alongside this repo's `scripts/`.
+`nix/package.nix` and `nix/dxvk.nix` hold the package expressions; `nix/` also carries the Nix-specific wrapper and helper scripts installed alongside this repo's `scripts/`. `wine-3dsmax-portable` uses [nix-tarball-bundler](https://codeberg.org/mariebnl/nix-tarball-bundler) to package the full closure and a static launcher plus `nix-user-chroot` into a relocatable `.tar.gz`.
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` runs on `v*` tags only: it builds `wine-3dsmax` and runs `nix flake check` on `ubuntu-latest` (caching builds via Magic Nix Cache), then packs the full `result` closure (all store paths it depends on) into `wine-3dsmax-<tag>-x86_64-linux.tar.gz` plus a `.sha256` checksum and publishes a GitHub Release.
+`.github/workflows/build.yml` runs on `v*` tags only: it builds the portable `wine-3dsmax` tarball and runs `nix flake check` on `ubuntu-latest` (caching builds via Magic Nix Cache), then publishes `wine-3dsmax-<tag>-x86_64-linux.tar.gz` plus a `.sha256` checksum as a GitHub Release.
 
-To install a Release tarball (needs Nix and a writable `/nix/store`):
+To use a Release tarball (no Nix installation and no root needed):
 
 ```sh
 sha256sum -c wine-3dsmax-<tag>-x86_64-linux.tar.gz.sha256
-sudo tar -xzf wine-3dsmax-<tag>-x86_64-linux.tar.gz -C /
+mkdir wine-3dsmax
+tar -xzf wine-3dsmax-<tag>-x86_64-linux.tar.gz -C wine-3dsmax
+./wine-3dsmax/wine-3dsmax
 ```
 
-The entry point is `/nix/store/*-wine-3dsmax-*/bin/wine-3dsmax`. The tarball contains only the patched Wine + scripts, not 3ds Max or Autodesk licensing.
+The archive carries its own Nix store closure, a static launcher and `nix-user-chroot`; the
+launcher mounts that store on `/nix` inside an unprivileged user namespace and does not touch the
+host's `/nix/store`. Unprivileged user namespaces must be enabled (`unshare --user --pid echo YES`
+prints `YES`); they are on by default on NixOS and most modern distributions. The bundle exposes
+only the main `wine-3dsmax` entry point.
+
+If the host root has top-level symlinks into a host `/nix/store` path that is not in the bundle
+(some containers have `/init`), `nix-user-chroot` aborts while mirroring `/`. Exclude such paths
+before launching:
+
+```sh
+cd wine-3dsmax
+mkdir -p nix/etc/nix-user-chroot
+printf '[excludes]\npaths = [ "/init" ]\n' > nix/etc/nix-user-chroot/path-config.toml
+./wine-3dsmax
+```
+
+The tarball contains only the patched Wine + scripts, not 3ds Max or Autodesk licensing. On non-NixOS
+hosts, GPU drivers (OpenGL/Vulkan) are taken from the host; if the bundled Vulkan loader cannot find
+them, link the host driver libraries into `nix/var/nix/opengl-driver/lib` inside the extracted directory
+(`nix-user-chroot` binds that to `/run/opengl-driver/lib` inside the namespace).
 
 ## Layout
 
