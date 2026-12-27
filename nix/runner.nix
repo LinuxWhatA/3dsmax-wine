@@ -4,7 +4,11 @@
 { pkgsStatic }:
 drv:
 let
-  nixUserChroot = pkgsStatic.nix-user-chroot;
+  # nix-user-chroot 的集成测试需要 bind mount，在 Nix 构建沙箱 / GitHub
+  # runner 里会以 EACCES 失败；这里只打包二进制，跳过这个环境相关的测试。
+  nixUserChroot = pkgsStatic.nix-user-chroot.overrideAttrs (_: {
+    doCheck = false;
+  });
   entrypoint = "${drv}/bin/${drv.meta.mainProgram}";
 in
 pkgsStatic.stdenv.mkDerivation {
