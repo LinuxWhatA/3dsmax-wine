@@ -27,12 +27,32 @@
           };
           # 解压即用的预编译 tar.gz，打包流程用 nix-tarball-bundler；其默认 runner 会丢掉
           # 命令行参数，所以替换成 nix/runner.nix 里的静态启动器。
+          # 上游 bundler 的 tar 参数已有 --sort=name/--mtime，但 --sort=name 不排顶层操作数，
+          # 且时间依赖环境里的 SOURCE_DATE_EPOCH；这里在 Nix 侧排好闭包路径并写死时间。
           wine-3dsmax-portable =
-            (
-              (nix-tarball-bundler.packages.${pkgs.stdenv.hostPlatform.system}.bundler.override {
-                buildRunner = pkgs.callPackage ./nix/runner.nix { };
-              }) wine-3dsmax
-            ).overrideAttrs (old: {
+            let
+              lib = pkgs.lib;
+              buildRunner = pkgs.callPackage ./nix/runner.nix { };
+              runner = buildRunner wine-3dsmax;
+              closure = pkgs.closureInfo { rootPaths = [ wine-3dsmax runner ]; };
+              storePaths = lib.sort builtins.lessThan (
+                lib.filter (p: p != "") (lib.splitString "\n" (builtins.readFile "${closure}/store-paths"))
+              );
+            in
+            ((
+              nix-tarball-bundler.packages.${pkgs.stdenv.hostPlatform.system}.bundler.override {
+                inherit buildRunner;
+              }
+            ) wine-3dsmax).overrideAttrs (old: {
+              buildPhase = ''
+                tar -czf $out \
+                  --owner=0 --group=0 --numeric-owner --mode=u+rw,uga+r \
+                  --hard-dereference \
+                  --mtime="@315532800" \
+                  --format=gnu \
+                  --sort=name \
+                  ${wine-3dsmax.meta.mainProgram} ${lib.concatStringsSep " " storePaths}
+              '';
               meta = (old.meta or { }) // {
                 description = "可解压即用的 wine-3dsmax 预编译 tar.gz";
                 inherit (wine-3dsmax.meta) homepage license platforms;
