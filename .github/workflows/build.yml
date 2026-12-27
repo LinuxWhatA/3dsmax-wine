@@ -2,10 +2,7 @@ name: Build & Release
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -38,11 +35,10 @@ jobs:
       - name: Build wine-3dsmax
         run: nix build .#wine-3dsmax --print-build-logs --out-link result
 
-      # 只在打 v* tag 时打包 result 的完整闭包：所有 store 路径都是绝对路径且互相引用，
+      # 打包 result 的完整闭包：所有 store 路径都是绝对路径且互相引用，
       # 单独 tar result 会因为缺依赖而无法运行，必须带上 nix-store -qR 的闭包。
       - name: Package closure tarball
         id: package
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
@@ -60,7 +56,6 @@ jobs:
           echo "Packed ${ARCHIVE} ($((SIZE / 1024 / 1024)) MiB, $(wc -l < dist/closure.txt) store paths)"
 
       - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           files: |
@@ -71,8 +66,8 @@ jobs:
 
             **安装**（需已安装 Nix，且能写 `/nix/store`）：
             ```sh
-            sha256sum -c wine-3dsmax-*-x86_64-linux.tar.gz.sha256
-            sudo tar -xzf wine-3dsmax-*-x86_64-linux.tar.gz -C /
+            sha256sum -c wine-3dsmax-${{ github.ref_name }}-x86_64-linux.tar.gz.sha256
+            sudo tar -xzf wine-3dsmax-${{ github.ref_name }}-x86_64-linux.tar.gz -C /
             ```
             压缩包包含 result 的全部依赖闭包，解压后入口为
             `/nix/store/*-wine-3dsmax-*/bin/wine-3dsmax`。直接用该路径运行即可；
