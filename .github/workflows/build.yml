@@ -35,6 +35,13 @@ jobs:
       - name: Build portable tarball
         run: nix build .#wine-3dsmax-portable --print-build-logs --out-link result-tarball
 
+      - name: Allow unprivileged user namespaces for smoke test
+        run: |
+          set -euo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Smoke-test portable tarball
         run: |
           set -euo pipefail
@@ -43,17 +50,24 @@ jobs:
           # 某些宿主根目录有指向宿主 /nix/store 的孤立软链；nix-user-chroot 会 abort。
           mkdir -p smoke/nix/etc/nix-user-chroot
           printf '[excludes]\npaths = [ "/init" ]\n' > smoke/nix/etc/nix-user-chroot/path-config.toml
-          if unshare --user --pid true 2>/dev/null; then
+          # nix-user-chroot 需要在无特权 user namespace 里做 bind mount；只检查
+          # `unshare --user --pid` 不够，Ubuntu 的 AppArmor 可能仍拒绝 mount。
+          if unshare --user --map-root-user --mount sh -eu -c 'd=$(mktemp -d); mount --bind "$d" "$d"; umount "$d"; rmdir "$d"' 2>/dev/null; then
             # running 有参数时返回 1 并打印“3ds Max 没在跑”，无参数则是用法页退 0；
             # 用它同时验证 runner 确实把 argv 传给了入口。
             if smoke/wine-3dsmax running > smoke.out 2>&1; then
+              cat smoke.out >&2
               echo "expected 'running' to exit 1" >&2
               exit 1
             fi
-            grep -q '3ds Max 没在跑' smoke.out
+            if ! grep -q '3ds Max 没在跑' smoke.out; then
+              cat smoke.out >&2
+              echo "portable tarball launcher produced unexpected output" >&2
+              exit 1
+            fi
             echo "portable tarball smoke test passed"
           else
-            echo "user namespaces unavailable; skipping runtime smoke test" >&2
+            echo "user namespaces cannot bind-mount; skipping runtime smoke test" >&2
           fi
 
       - name: Package release asset
@@ -80,7 +94,7 @@ jobs:
           body: |
             补丁版 Wine 12.0-rc1 + DXVK + 3ds Max 安装/启动脚本的预编译压缩包。
 
-            **使用**（不需要安装 Nix、不需要 root）：
+            **使用**（不需要安装 Nix）：
             ```sh
             sha256sum -c wine-3dsmax-${{ github.ref_name }}-x86_64-linux.tar.gz.sha256
             mkdir wine-3dsmax
@@ -89,8 +103,8 @@ jobs:
             ```
             压缩包由 nix-tarball-bundler 生成，自带完整 Nix store 闭包、静态启动器与
             `nix-user-chroot`，运行时挂到临时挂载命名空间的 `/nix`，不写宿主 `/nix/store`。
-            需要内核允许无特权 user namespace
-            （`unshare --user --pid echo YES` 有输出即可）；NixOS/大多数现代发行版默认开启。
+            需要内核允许无特权 user namespace 中的绑定挂载（仅有 `unshare --user` 还不够；
+            Ubuntu 24.04+ 的 AppArmor 限制可能需要在宿主上调整，详见 README）。
             若容器根目录有指向宿主 `/nix/store` 的软链（如 `/init`）导致启动报错，详见 README 中的
             `path-config.toml` 排除方法。
 

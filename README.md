@@ -88,7 +88,7 @@ nix shell .#wine-3dsmax.patchedWine  # wine / winepath with original names
 
 `.github/workflows/build.yml` runs on `v*` tags only: it builds the portable `wine-3dsmax` tarball and runs `nix flake check` on `ubuntu-latest` (caching builds via Magic Nix Cache), then publishes `wine-3dsmax-<tag>-x86_64-linux.tar.gz` plus a `.sha256` checksum as a GitHub Release.
 
-To use a Release tarball (no Nix installation and no root needed):
+To use a Release tarball (no Nix installation needed):
 
 ```sh
 sha256sum -c wine-3dsmax-<tag>-x86_64-linux.tar.gz.sha256
@@ -99,9 +99,21 @@ tar -xzf wine-3dsmax-<tag>-x86_64-linux.tar.gz -C wine-3dsmax
 
 The archive carries its own Nix store closure, a static launcher and `nix-user-chroot`; the
 launcher mounts that store on `/nix` inside an unprivileged user namespace and does not touch the
-host's `/nix/store`. Unprivileged user namespaces must be enabled (`unshare --user --pid echo YES`
-prints `YES`); they are on by default on NixOS and most modern distributions. The bundle exposes
-only the main `wine-3dsmax` entry point.
+host's `/nix/store`. Unprivileged user namespaces with bind mounts must be allowed; `unshare --user
+--pid echo YES` alone does not prove this. Check with:
+
+```sh
+unshare --user --map-root-user --mount sh -c 'd=$(mktemp -d); mount --bind "$d" "$d" && umount "$d"'
+```
+
+This works by default on NixOS. Ubuntu 24.04 and later may restrict it with AppArmor; either
+provide an AppArmor profile that allows user namespaces, or relax the restriction:
+
+```sh
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+The bundle exposes only the main `wine-3dsmax` entry point.
 
 If the host root has top-level symlinks into a host `/nix/store` path that is not in the bundle
 (some containers have `/init`), `nix-user-chroot` aborts while mirroring `/`. Exclude such paths
