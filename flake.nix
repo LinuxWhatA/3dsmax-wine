@@ -27,8 +27,9 @@
           };
           # 解压即用的预编译 tar.gz，打包流程用 nix-tarball-bundler；其默认 runner 会丢掉
           # 命令行参数，所以替换成 nix/runner.nix 里的静态启动器。
-          # 上游 bundler 的 tar 参数已有 --sort=name/--mtime，但 --sort=name 不排顶层操作数，
-          # 且时间依赖环境里的 SOURCE_DATE_EPOCH；这里在 Nix 侧排好闭包路径并写死时间。
+          # 上游 bundler 的 tar 参数已有 --sort=name/--mtime，但 --sort=name 不排顶层操作数；
+          # 这里在 Nix 侧排好闭包路径，并按 Reproducible Builds 约定遵循 SOURCE_DATE_EPOCH
+          # （Nix 会将其设置为 315532800）。
           wine-3dsmax-portable =
             let
               lib = pkgs.lib;
@@ -48,7 +49,7 @@
                 tar -czf $out \
                   --owner=0 --group=0 --numeric-owner --mode=u+rw,uga+r \
                   --hard-dereference \
-                  --mtime="@315532800" \
+                  --mtime="@$SOURCE_DATE_EPOCH" \
                   --format=gnu \
                   --sort=name \
                   ${wine-3dsmax.meta.mainProgram} ${lib.concatStringsSep " " storePaths}
